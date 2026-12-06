@@ -1,5 +1,6 @@
 """Rerun the UnifiedRadixCache topic test modules with the Rust TreeCore, including the centralized Python fallbacks."""
 
+import re
 import unittest
 
 import test_unified_radix_cache_core
@@ -8,7 +9,12 @@ import test_unified_radix_cache_insert_walk
 import test_unified_radix_cache_kv_events
 import test_unified_radix_cache_load_back
 import test_unified_radix_cache_storage
+import torch
 
+from sglang.srt.rust_extensions.torch_build import (
+    _MAX_SUPPORTED_TORCH,
+    _MIN_SUPPORTED_TORCH,
+)
 from sglang.test.ci.ci_register import register_amd_ci, register_cuda_ci
 from sglang.test.kits.unified_radix_cache import fixtures
 
@@ -37,8 +43,26 @@ class RustBackendSuite(unittest.TestSuite):
             fixtures.TREE_CORE_TEST_BACKEND = previous
 
 
+def _unsupported_torch_reason():
+    """Outside this range every cache falls back to the Python TreeCore."""
+    match = re.match(r"^(\d+)\.(\d+)", str(torch.__version__))
+    if match is not None and (
+        _MIN_SUPPORTED_TORCH
+        <= (int(match.group(1)), int(match.group(2)))
+        <= _MAX_SUPPORTED_TORCH
+    ):
+        return None
+    return f"PyTorch {torch.__version__} is outside the Rust TreeCore support range"
+
+
 def load_tests(loader, standard_tests, pattern):
     """Load every topic module under the Rust backend override."""
+    reason = _unsupported_torch_reason()
+    if reason is not None:
+        # The rerun would only repeat the Python suite.
+        return unittest.TestSuite(
+            [unittest.FunctionTestCase(unittest.skip(reason)(lambda: None))]
+        )
     return RustBackendSuite(
         loader.loadTestsFromModule(module) for module in _SHARED_SUITES
     )
